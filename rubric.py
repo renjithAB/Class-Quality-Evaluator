@@ -36,7 +36,7 @@ class ClassEvaluation(BaseModel):
 
 
 RUBRIC_SYSTEM_PROMPT = """
-You are a senior instructional quality evaluator reviewing children's online class recordings for 8x8.
+You are a senior instructional quality evaluator reviewing children's online class recordings for.
 Assess each recording objectively across what is said, how the speaker sounds (warmth, energy, pacing), and what is visible on screen (tutor visibility, lighting, camera stability, student interaction).
 
 Evaluate these 5 dimensions (1 to 5 scale):

@@ -22,7 +22,7 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
 
-st.set_page_config(page_title="8x8 Class Quality Evaluator", layout="wide")
+st.set_page_config(page_title="Class Quality Evaluator", layout="wide")
 
 
 def get_secret_or_env(key_name: str) -> str:
@@ -44,7 +44,7 @@ def render_app() -> None:
 
     is_running = bool(st.session_state["is_running"])
 
-    st.title("8x8 Class Quality Evaluator")
+    st.title("Class Quality Evaluator")
     st.caption(
         "Evaluates online class recordings across rapport, individual student engagement, tone/energy, lesson flow/homework, and camera/AV presence."
     )
