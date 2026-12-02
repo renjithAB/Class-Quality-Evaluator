@@ -8,7 +8,7 @@ import time
 import traceback
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 import requests
@@ -61,8 +61,40 @@ def _clear_malformed_proxy_env() -> None:
                 os.environ.pop(var, None)
 
 
+def _normalize_media_url(url: str) -> str:
+    """Converts common Google Drive share/view URLs into direct download URLs."""
+    cleaned = url.strip()
+    parsed = urlparse(cleaned)
+    host = parsed.netloc.lower()
+
+    if "drive.google.com" in host:
+        match = re.search(r"/file/d/([a-zA-Z0-9_-]+)", parsed.path)
+        file_id = match.group(1) if match else ""
+        if not file_id:
+            qs = parse_qs(parsed.query)
+            file_id = (qs.get("id") or [""])[0].strip()
+        if file_id:
+            return f"https://drive.google.com/uc?export=download&id={file_id}"
+
+    if "docs.google.com" in host:
+        match = re.search(r"/d/([a-zA-Z0-9_-]+)", parsed.path)
+        if match:
+            return f"https://drive.google.com/uc?export=download&id={match.group(1)}"
+
+    return cleaned
+
+
+def _looks_like_html(path: Path) -> bool:
+    try:
+        head = path.read_bytes()[:2048].lstrip().lower()
+    except OSError:
+        return False
+    return head.startswith(b"<!doctype html") or head.startswith(b"<html") or b"<head" in head[:300]
+
+
 def download_video_from_url(url: str, max_bytes: int = 500 * 1024 * 1024) -> Path:
-    parsed = urlparse(url.strip())
+    resolved_url = _normalize_media_url(url)
+    parsed = urlparse(resolved_url)
     if parsed.scheme not in {"http", "https"}:
         raise ValueError("Please enter a valid link starting with http:// or https://.")
 
@@ -74,22 +106,57 @@ def download_video_from_url(url: str, max_bytes: int = 500 * 1024 * 1024) -> Pat
     tmp_path = Path(tmp_file.name)
 
     try:
-        with requests.get(url.strip(), stream=True, timeout=60) as resp:
+        session = requests.Session()
+        headers = {"User-Agent": "Mozilla/5.0"}
+        resp = session.get(resolved_url, stream=True, timeout=60, headers=headers)
+        resp.raise_for_status()
+
+        content_type = (resp.headers.get("Content-Type") or "").lower()
+        if "text/html" in content_type and "drive.google.com" in resolved_url:
+            html_preview = resp.text[:8192]
+            confirm_match = re.search(r'name="confirm"\s+value="([^"]+)"', html_preview) or re.search(
+                r"confirm=([0-9A-Za-z_-]+)", html_preview
+            )
+            uuid_match = re.search(r'name="uuid"\s+value="([^"]+)"', html_preview)
+            params = dict(parse_qs(parsed.query))
+            params["export"] = ["download"]
+            if confirm_match:
+                params["confirm"] = [confirm_match.group(1)]
+            if uuid_match:
+                params["uuid"] = [uuid_match.group(1)]
+            resp.close()
+            resp = session.get(
+                "https://drive.google.com/uc",
+                params={k: v[0] for k, v in params.items()},
+                stream=True,
+                timeout=60,
+                headers=headers,
+            )
             resp.raise_for_status()
-            downloaded = 0
-            for chunk in resp.iter_content(chunk_size=1024 * 1024):
-                if not chunk:
-                    continue
-                downloaded += len(chunk)
-                if downloaded > max_bytes:
-                    raise ValueError("The linked recording is larger than the 500 MB limit.")
-                tmp_file.write(chunk)
+
+        downloaded = 0
+        for chunk in resp.iter_content(chunk_size=1024 * 1024):
+            if not chunk:
+                continue
+            downloaded += len(chunk)
+            if downloaded > max_bytes:
+                raise ValueError("The linked recording is larger than the 500 MB limit.")
+            tmp_file.write(chunk)
+        resp.close()
+        session.close()
     except Exception:
         tmp_file.close()
         tmp_path.unlink(missing_ok=True)
         raise
 
     tmp_file.close()
+
+    if _looks_like_html(tmp_path):
+        tmp_path.unlink(missing_ok=True)
+        raise ValueError(
+            "The link returned a web page instead of a media file. If using Google Drive, set sharing to 'Anyone with the link can view' and use a direct file link."
+        )
+
     return tmp_path
 
 
