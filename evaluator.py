@@ -23,7 +23,7 @@ VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm", ".mkv", ".avi"}
 
 GEMINI_MODELS = ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
 OPENROUTER_FREE_MODELS = ["openrouter/free"]
-OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+OPENROUTER_BASE_URL = "[https://openrouter.ai/api/v1](https://openrouter.ai/api/v1)"
 
 _JARGON_REPLACEMENTS = [
     (re.compile(r"\b(sampled|extracted)\s+frames?\b", re.IGNORECASE), "visual moments from the recording"),
@@ -46,6 +46,8 @@ def _humanize_message(text: str) -> str:
 
 
 def _friendly_api_error(exc: Exception) -> str:
+    if isinstance(exc, json.JSONDecodeError):
+        return "The evaluation service returned an incomplete or unreadable response. Please try again."
     raw = str(exc)
     lower = raw.lower()
     if "api_key_invalid" in lower or "api key not valid" in lower or "invalid_api_key" in lower or "401" in lower:
@@ -103,7 +105,9 @@ def download_video_from_url(url: str, max_bytes: int = 500 * 1024 * 1024) -> Pat
     except Exception as exc:
         tmp_file.close()
         tmp_path.unlink(missing_ok=True)
-        raise RuntimeError("Could not download the recording from that link. Please check that the URL is direct and publicly accessible.") from exc
+        raise RuntimeError(
+            "Could not download the recording from that link. Please check that the URL is direct and publicly accessible."
+        ) from exc
 
     tmp_file.close()
     return tmp_path
@@ -139,15 +143,23 @@ def _to_str_list(value: Any) -> list[str]:
     return [cleaned] if cleaned else []
 
 
-def _normalize_evaluation_payload(raw_text: str) -> dict[str, Any]:
+def _extract_json_object_text(raw_text: str) -> str:
     cleaned = raw_text.strip()
-    if cleaned.startswith("```"):
-        lines = cleaned.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        cleaned = "\n".join(lines).strip()
+    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned, re.IGNORECASE)
+    if fence_match:
+        cleaned = fence_match.group(1).strip()
+
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        cleaned = cleaned[start : end + 1]
+    return cleaned
+
+
+def _normalize_evaluation_payload(raw_text: str) -> dict[str, Any]:
+    cleaned = _extract_json_object_text(raw_text)
+    if not cleaned:
+        raise ValueError("The evaluation service returned an empty response.")
 
     data = json.loads(cleaned)
     if not isinstance(data, dict):
@@ -358,9 +370,12 @@ def evaluate_with_openrouter(
         raise RuntimeError("No response was received from the evaluation service.")
 
     raw = (resp.choices[0].message.content or "").strip()
-    normalized = _normalize_evaluation_payload(raw)
-    parsed = ClassEvaluation.model_validate(normalized)
-    return enforce_rubric_rating(parsed)
+    try:
+        normalized = _normalize_evaluation_payload(raw)
+        parsed = ClassEvaluation.model_validate(normalized)
+        return enforce_rubric_rating(parsed)
+    except Exception as exc:
+        raise RuntimeError(_friendly_api_error(exc)) from exc
 
 
 def evaluate_class_recording(
