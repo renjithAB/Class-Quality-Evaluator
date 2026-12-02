@@ -186,4 +186,54 @@ def render_app() -> None:
                 )
             st.session_state["last_result"] = result
             st.session_state["last_error"] = None
-        except
+        except Exception as exc:
+            logging.exception("Evaluation failed")
+            st.session_state["last_error"] = str(exc)
+        finally:
+            if temp_media_path is not None:
+                temp_media_path.unlink(missing_ok=True)
+            st.session_state["pending_job"] = None
+            st.session_state["is_running"] = False
+            st.rerun()
+
+    if st.session_state["last_error"]:
+        st.error(st.session_state["last_error"])
+
+    result = st.session_state["last_result"]
+    if result is not None:
+        st.divider()
+        col1, col2 = st.columns([1, 2])
+        with col1:
+            st.metric("Quality Rating", result.quality_rating)
+            st.metric("Confidence", result.confidence)
+        with col2:
+            st.subheader("Summary")
+            st.write(result.summary)
+
+        st.subheader("Dimension Breakdown")
+        for dim in result.dimensions:
+            with st.expander(f"{dim.dimension} — {dim.score}/5", expanded=True):
+                for obs in dim.observations:
+                    st.markdown(f"- {obs}")
+
+        c_pos, c_imp = st.columns(2)
+        with c_pos:
+            st.subheader("Strengths")
+            for item in result.strengths:
+                st.markdown(f"- {item}")
+        with c_imp:
+            st.subheader("Areas for Improvement")
+            for item in result.areas_for_improvement:
+                st.markdown(f"- {item}")
+
+        if result.potential_caveats:
+            st.subheader("Caveats & Notes")
+            for note in result.potential_caveats:
+                st.markdown(f"- {note}")
+
+
+try:
+    render_app()
+except Exception as exc:
+    logging.exception("Unhandled top-level error in Streamlit app")
+    st.error("Something went wrong while loading the application. Please refresh and try again.")
