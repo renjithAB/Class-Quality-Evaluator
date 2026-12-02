@@ -1,7 +1,6 @@
 import logging
 import os
 import tempfile
-import traceback
 from pathlib import Path
 
 import streamlit as st
@@ -120,9 +119,9 @@ def render_app() -> None:
             disabled=is_running,
         ):
             if not uploaded_file:
-                st.error("Please upload a recording file first.")
+                st.error("Please choose a recording file before starting evaluation.")
             elif not active_api_key:
-                st.error(f"No API key available for {provider}.")
+                st.error("No API key is available. Enter an API key or configure it in secrets.")
             else:
                 suffix = Path(uploaded_file.name).suffix.lower() or ".mp4"
                 tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
@@ -150,9 +149,9 @@ def render_app() -> None:
             disabled=is_running,
         ):
             if not recording_url.strip():
-                st.error("Please enter a recording URL first.")
+                st.error("Please enter a recording link before starting evaluation.")
             elif not active_api_key:
-                st.error(f"No API key available for {provider}.")
+                st.error("No API key is available. Enter an API key or configure it in secrets.")
             else:
                 st.session_state["last_error"] = None
                 st.session_state["pending_job"] = {
@@ -172,7 +171,7 @@ def render_app() -> None:
             if "media_path" in job:
                 temp_media_path = Path(job["media_path"])
             elif "url" in job:
-                with st.spinner("Downloading recording..."):
+                with st.spinner("Fetching recording..."):
                     temp_media_path = download_video_from_url(job["url"])
 
             with st.spinner(
@@ -187,56 +186,4 @@ def render_app() -> None:
                 )
             st.session_state["last_result"] = result
             st.session_state["last_error"] = None
-        except Exception as exc:
-            logging.exception("Evaluation failed")
-            st.session_state["last_error"] = f"{exc}\n\n{traceback.format_exc()}"
-        finally:
-            if temp_media_path is not None:
-                temp_media_path.unlink(missing_ok=True)
-            st.session_state["pending_job"] = None
-            st.session_state["is_running"] = False
-            st.rerun()
-
-    if st.session_state["last_error"]:
-        st.error("Evaluation failed:")
-        st.code(st.session_state["last_error"], language="text")
-
-    result = st.session_state["last_result"]
-    if result is not None:
-        st.divider()
-        col1, col2 = st.columns([1, 2])
-        with col1:
-            st.metric("Quality Rating", result.quality_rating)
-            st.metric("Confidence", result.confidence)
-        with col2:
-            st.subheader("Summary")
-            st.write(result.summary)
-
-        st.subheader("Dimension Breakdown")
-        for dim in result.dimensions:
-            with st.expander(f"{dim.dimension} — {dim.score}/5", expanded=True):
-                for obs in dim.observations:
-                    st.markdown(f"- {obs}")
-
-        c_pos, c_imp = st.columns(2)
-        with c_pos:
-            st.subheader("Strengths")
-            for item in result.strengths:
-                st.markdown(f"- {item}")
-        with c_imp:
-            st.subheader("Areas for Improvement")
-            for item in result.areas_for_improvement:
-                st.markdown(f"- {item}")
-
-        if result.potential_caveats:
-            st.subheader("Caveats & Notes")
-            for note in result.potential_caveats:
-                st.markdown(f"- {note}")
-
-
-try:
-    render_app()
-except Exception as exc:
-    logging.exception("Unhandled top-level error in Streamlit app")
-    st.error(f"Application error: {exc}")
-    st.code(traceback.format_exc(), language="text")
+        except
