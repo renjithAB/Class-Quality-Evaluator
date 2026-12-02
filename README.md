@@ -1,4 +1,4 @@
-# Class Quality Evaluator
+# 8x8 Class Quality Evaluator
 
 An AI-powered Streamlit application that evaluates online class recordings and classifies session quality into **Poor**, **Average**, **Good**, or **Excellent**, paired with structured, actionable coaching feedback.
 
@@ -18,15 +18,25 @@ Rather than relying on superficial visual cues (such as a virtual background), t
 * **Poor:** Major gaps in rapport, student engagement, or vocal energy, or severe camera/AV issues (e.g., camera off while teaching or non-interactive delivery).
 * **Average:** Partial strengths (such as structured slides or occasional questions) offset by clear gaps in interaction, energy, homework clarity, or AV setup.
 * **Good:** Warm, structured teaching with broad student participation and minor areas for polish.
-* **Excellent:** Strong rapport, consistent individual student inclusion, energetic tone, clear flow/homework, and clean AV presence.
+* **Excellent:** Strong rapport, consistent individual student inclusion, energetic tone, clear flow/homework, and clean camera/AV presence.
 
 ---
 
-## Project Structure
+## How to Run It
 
-```text
-├── app.py             # Streamlit UI, upload/link handling, session locking, and error logging
-├── evaluator.py       # Multimodal Gemini & OpenRouter evaluation pipeline, score normalization, and friendly error mapping
-├── rubric.py          # Pydantic output schemas and rubric system instructions
-├── requirements.txt   # Python dependencies
-└── README.md          # Setup, architecture, and privacy documentation
+### 1. Prerequisites & Environment Setup
+1. Open a terminal in the project root folder (`app.py`, `evaluator.py`, `rubric.py`, `requirements.txt`).
+2. Create and activate a virtual environment:
+   * **Windows (PowerShell):**
+     ```powershell
+     python -m venv .venv
+     .\.venv\Scripts\Activate.ps1
+     ```
+   * **macOS / Linux:**
+     ```bash
+     python3 -m venv .venv
+     source .venv/bin/activate
+     ```
+3. Install dependencies:
+   ```bash
+   pip install -r requirements.txt
