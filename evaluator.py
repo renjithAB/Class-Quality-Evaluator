@@ -5,6 +5,7 @@ import os
 import re
 import tempfile
 import time
+import traceback
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -23,7 +24,7 @@ VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm", ".mkv", ".avi"}
 
 GEMINI_MODELS = ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
 OPENROUTER_FREE_MODELS = ["openrouter/free"]
-OPENROUTER_BASE_URL = "[https://openrouter.ai/api/v1](https://openrouter.ai/api/v1)"
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
 _JARGON_REPLACEMENTS = [
     (re.compile(r"\b(sampled|extracted)\s+frames?\b", re.IGNORECASE), "visual moments from the recording"),
@@ -45,24 +46,9 @@ def _humanize_message(text: str) -> str:
     return cleaned
 
 
-def _friendly_api_error(exc: Exception) -> str:
-    if isinstance(exc, json.JSONDecodeError):
-        return "The evaluation service returned an incomplete or unreadable response. Please try again."
-    raw = str(exc)
-    lower = raw.lower()
-    if "api_key_invalid" in lower or "api key not valid" in lower or "invalid_api_key" in lower or "401" in lower:
-        return "The provided API key is invalid or expired. Please check your key and try again."
-    if "quota" in lower or "rate limit" in lower or "429" in lower or "resource_exhausted" in lower:
-        return "The evaluation service is temporarily busy or has reached its usage limit. Please wait a moment and try again."
-    if "permission_denied" in lower or "403" in lower:
-        return "Access was denied for the configured API key. Please verify key permissions."
-    if "timeout" in lower or "timed out" in lower:
-        return "The evaluation timed out while processing the recording. Please try a shorter clip or try again."
-    if "connection" in lower or "network" in lower or "unreachable" in lower:
-        return "Unable to reach the evaluation service. Please check your internet connection and try again."
-    if "unsupported" in lower or "mime" in lower or "invalid_argument" in lower:
-        return "This recording format or file could not be processed. Please upload a standard MP4, MOV, WebM, or audio file."
-    return "Unable to complete the evaluation right now. Please verify your recording and settings, then try again."
+def _detail_error(exc: Exception) -> str:
+    tb = traceback.format_exc()
+    return f"{type(exc).__name__}: {exc}\n\nFull Traceback:\n{tb}"
 
 
 def _clear_malformed_proxy_env() -> None:
@@ -98,16 +84,10 @@ def download_video_from_url(url: str, max_bytes: int = 500 * 1024 * 1024) -> Pat
                 if downloaded > max_bytes:
                     raise ValueError("The linked recording is larger than the 500 MB limit.")
                 tmp_file.write(chunk)
-    except ValueError:
+    except Exception:
         tmp_file.close()
         tmp_path.unlink(missing_ok=True)
         raise
-    except Exception as exc:
-        tmp_file.close()
-        tmp_path.unlink(missing_ok=True)
-        raise RuntimeError(
-            "Could not download the recording from that link. Please check that the URL is direct and publicly accessible."
-        ) from exc
 
     tmp_file.close()
     return tmp_path
@@ -118,7 +98,7 @@ def _wait_until_active(client: genai.Client, file_obj, timeout_sec: int = 180):
     current = file_obj
     while getattr(current, "state", None) and str(current.state).endswith("PROCESSING"):
         if time.time() - start > timeout_sec:
-            raise TimeoutError("The recording took too long to prepare for analysis. Please try again.")
+            raise TimeoutError("Timed out while waiting for media processing on Gemini Files API.")
         time.sleep(3)
         current = client.files.get(name=current.name)
     return current
@@ -159,11 +139,11 @@ def _extract_json_object_text(raw_text: str) -> str:
 def _normalize_evaluation_payload(raw_text: str) -> dict[str, Any]:
     cleaned = _extract_json_object_text(raw_text)
     if not cleaned:
-        raise ValueError("The evaluation service returned an empty response.")
+        raise ValueError("Model returned an empty response.")
 
     data = json.loads(cleaned)
     if not isinstance(data, dict):
-        raise ValueError("Received an unexpected response format while evaluating the recording.")
+        raise ValueError("Model JSON root must be an object.")
 
     if isinstance(data.get("summary"), str):
         data["summary"] = _humanize_message(data["summary"])
@@ -214,7 +194,7 @@ def evaluate_with_gemini(
     _clear_malformed_proxy_env()
     resolved_key = (api_key or os.getenv("GEMINI_API_KEY") or "").strip()
     if not resolved_key:
-        raise ValueError("No API key is configured for evaluation.")
+        raise ValueError("Missing GEMINI_API_KEY.")
 
     client = genai.Client(api_key=resolved_key)
     uploaded_file = None
@@ -238,15 +218,13 @@ def evaluate_with_gemini(
         )
 
         if not response.text:
-            raise RuntimeError("No evaluation response was returned for this recording.")
+            raise RuntimeError("Gemini returned an empty response.")
 
         normalized = _normalize_evaluation_payload(response.text)
         parsed = ClassEvaluation.model_validate(normalized)
         return enforce_rubric_rating(parsed)
-    except ValueError:
-        raise
     except Exception as exc:
-        raise RuntimeError(_friendly_api_error(exc)) from exc
+        raise RuntimeError(_detail_error(exc)) from exc
     finally:
         if uploaded_file is not None:
             try:
@@ -306,15 +284,14 @@ def evaluate_with_openrouter(
     _clear_malformed_proxy_env()
     resolved_key = (api_key or os.getenv("OPENROUTER_API_KEY") or "").strip()
     if not resolved_key:
-        raise ValueError("No API key is configured for evaluation.")
+        raise ValueError("Missing OPENROUTER_API_KEY.")
 
     frames = _extract_video_frames(media_path, max_frames=4)
     cleaned_notes = transcript_or_notes.strip()
 
     if not frames and not cleaned_notes:
         raise RuntimeError(
-            "Could not read visual content from the recording and no spoken notes were provided. "
-            "Try a supported video file or add spoken notes/details about the session."
+            "No video frames could be extracted and no transcript/notes were provided."
         )
 
     http_client = httpx.Client(
@@ -362,12 +339,12 @@ def evaluate_with_openrouter(
                 if attempt < 2:
                     time.sleep(2 * (attempt + 1))
                 else:
-                    raise RuntimeError(_friendly_api_error(exc)) from exc
+                    raise RuntimeError(_detail_error(exc)) from exc
     finally:
         http_client.close()
 
     if resp is None:
-        raise RuntimeError("No response was received from the evaluation service.")
+        raise RuntimeError("OpenRouter returned no response.")
 
     raw = (resp.choices[0].message.content or "").strip()
     try:
@@ -375,7 +352,7 @@ def evaluate_with_openrouter(
         parsed = ClassEvaluation.model_validate(normalized)
         return enforce_rubric_rating(parsed)
     except Exception as exc:
-        raise RuntimeError(_friendly_api_error(exc)) from exc
+        raise RuntimeError(_detail_error(exc)) from exc
 
 
 def evaluate_class_recording(
@@ -398,4 +375,4 @@ def evaluate_class_recording(
             api_key=api_key,
             model_name=model_name,
         )
-    raise ValueError("Selected evaluation mode is not supported.")
+    raise ValueError(f"Unsupported provider: {provider}")

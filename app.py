@@ -1,6 +1,7 @@
 import logging
 import os
 import tempfile
+import traceback
 from pathlib import Path
 
 import streamlit as st
@@ -22,7 +23,7 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
 
-st.set_page_config(page_title="Class Quality Evaluator", layout="wide")
+st.set_page_config(page_title="8x8 Class Quality Evaluator", layout="wide")
 
 
 def get_secret_or_env(key_name: str) -> str:
@@ -44,12 +45,10 @@ def render_app() -> None:
 
     is_running = bool(st.session_state["is_running"])
 
-    st.title(" Class Quality Evaluator")
+    st.title("8x8 Class Quality Evaluator")
     st.caption(
         "Evaluates online class recordings across rapport, individual student engagement, tone/energy, lesson flow/homework, and camera/AV presence."
     )
-
-    st.warning("If Gemini not working, use OpenRouter")
 
     allow_openrouter_testing = os.getenv("ALLOW_OPENROUTER_TESTING", "true").lower() in {
         "1",
@@ -166,7 +165,6 @@ def render_app() -> None:
                 st.session_state["is_running"] = True
                 st.rerun()
 
-    # Execute queued evaluation while buttons remain disabled
     if st.session_state["is_running"] and st.session_state["pending_job"]:
         job = st.session_state["pending_job"]
         temp_media_path: Path | None = None
@@ -191,7 +189,7 @@ def render_app() -> None:
             st.session_state["last_error"] = None
         except Exception as exc:
             logging.exception("Evaluation failed")
-            st.session_state["last_error"] = str(exc)
+            st.session_state["last_error"] = f"{exc}\n\n{traceback.format_exc()}"
         finally:
             if temp_media_path is not None:
                 temp_media_path.unlink(missing_ok=True)
@@ -200,7 +198,8 @@ def render_app() -> None:
             st.rerun()
 
     if st.session_state["last_error"]:
-        st.error(f"Evaluation failed: {st.session_state['last_error']}")
+        st.error("Evaluation failed:")
+        st.code(st.session_state["last_error"], language="text")
 
     result = st.session_state["last_result"]
     if result is not None:
@@ -240,4 +239,4 @@ try:
 except Exception as exc:
     logging.exception("Unhandled top-level error in Streamlit app")
     st.error(f"Application error: {exc}")
-    st.exception(exc)
+    st.code(traceback.format_exc(), language="text")
