@@ -49,6 +49,8 @@ def render_app() -> None:
         "Evaluates online class recordings across rapport, individual student engagement, tone/energy, lesson flow/homework, and camera/AV presence."
     )
 
+    st.warning("Choose openRouter if Gemini dont works.")
+
     allow_openrouter_testing = os.getenv("ALLOW_OPENROUTER_TESTING", "true").lower() in {
         "1",
         "true",
